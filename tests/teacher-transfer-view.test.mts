@@ -1,7 +1,9 @@
 import assert from "node:assert/strict"
 import test from "node:test"
 import {
+  cancellableTransfer,
   isFormerTeacher,
+  latestTransfer,
   lessonOwner,
   lessonsOwnedBy,
   transferAfterLesson,
@@ -104,4 +106,45 @@ test("l'ancien professeur est reconnu comme tel, le nouveau non", () => {
   assert.equal(isFormerTeacher(session, NOUVEAU), false)
   assert.equal(transferFrom([transfer], ANCIEN)?.toTeacherName, "Nouveau")
   assert.equal(transferFrom([transfer], NOUVEAU), undefined)
+})
+
+test("seul le dernier transfert est annulable, et seulement chez le professeur qui a reçu la classe", () => {
+  const { transfer } = sessionApresTransfert()
+  const TROISIEME = "prof-troisieme"
+  const second: SessionTransferView = {
+    id: "t2",
+    fromTeacherId: NOUVEAU,
+    fromTeacherName: "Nouveau",
+    toTeacherId: TROISIEME,
+    toTeacherName: "Troisième",
+    boundaryLessonNumber: 5,
+    transferredAt: "2026-04-02T10:00:00.000Z",
+    archived: false,
+  }
+
+  // Un seul transfert : annulable depuis la fiche du nouveau professeur.
+  assert.equal(cancellableTransfer({ teacher: { id: NOUVEAU } }, [transfer])?.id, "t1")
+  // Pas depuis la fiche de l'ancien : la classe n'est plus chez lui.
+  assert.equal(cancellableTransfer({ teacher: { id: ANCIEN } }, [transfer]), undefined)
+
+  // Deux transferts : seul le plus récent est proposé, quel que soit l'ordre de la liste.
+  assert.equal(latestTransfer([transfer, second])?.id, "t2")
+  assert.equal(latestTransfer([second, transfer])?.id, "t2")
+  assert.equal(cancellableTransfer({ teacher: { id: TROISIEME } }, [transfer, second])?.id, "t2")
+  // Le premier transfert n'est plus annulable tant que le second tient.
+  assert.equal(cancellableTransfer({ teacher: { id: NOUVEAU } }, [transfer, second]), undefined)
+
+  // Aucun transfert : rien à annuler.
+  assert.equal(latestTransfer([]), undefined)
+  assert.equal(cancellableTransfer({ teacher: { id: NOUVEAU } }, undefined), undefined)
+})
+
+test("après annulation, tous les cours reviennent à l'ancien professeur", () => {
+  const { lessons } = sessionApresTransfert()
+  // L'annulation dépingle les cours de l'ancien et rend la session : le calcul
+  // de propriété doit alors lui rendre les 8 cours, et aucun au nouveau.
+  const apresAnnulation = lessons.map((lesson) => ({ ...lesson, teacherId: null }))
+  assert.equal(lessonsOwnedBy(apresAnnulation, ANCIEN, ANCIEN).length, 8)
+  assert.equal(lessonsOwnedBy(apresAnnulation, ANCIEN, NOUVEAU).length, 0)
+  assert.equal(lessonOwner(apresAnnulation[7], ANCIEN), ANCIEN)
 })

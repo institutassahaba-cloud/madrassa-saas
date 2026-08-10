@@ -201,3 +201,134 @@ export const POST = wrap(async (req: Request, { params }: { params: Promise<{ id
     transfers: currentIds.flatMap((sessionId) => transfers.get(sessionId) ?? []),
   })
 })
+
+/**
+ * Annulation du dernier changement de professeur (erreur de saisie).
+ *
+ * L'annulation remet la classe exactement dans l'état d'avant : la session
+ * revient à l'ancien professeur, ses cours sont dépinglés (ils lui reviennent
+ * de nouveau par la session) et la ligne d'historique disparaît — le transfert
+ * n'a pas eu lieu.
+ *
+ * Elle est refusée dès que le nouveau professeur a commencé à travailler : ses
+ * cours notés ou payés seraient recrédités à l'ancien. Dans ce cas c'est un
+ * nouveau transfert en sens inverse qu'il faut faire, pas une annulation.
+ */
+export const DELETE = wrap(async (_req: Request, { params }: { params: Promise<{ id: string }> }) => {
+  const session = await auth()
+  if (!session?.user) return NextResponse.json({ error: "Unauthorized" }, { status: 401 })
+  const user = session.user
+  if (!["DIRECTOR", "SECRETARY"].includes(user.role)) {
+    return NextResponse.json({ error: "Réservé au directeur ou à la secrétaire." }, { status: 403 })
+  }
+  await ensureTeacherTransferSchema()
+  await ensureTeacherPayrollSchema()
+
+  const { id } = await params
+  const origin = await prisma.lessonSession.findFirst({
+    where: { id, tenantId: user.tenantId },
+    include: { student: { select: { groupId: true } } },
+  })
+  if (!origin) return NextResponse.json({ error: "Session introuvable." }, { status: 404 })
+
+  const last = await prisma.sessionTeacherTransfer.findFirst({
+    where: { tenantId: user.tenantId, sessionId: id },
+    orderBy: { transferredAt: "desc" },
+  })
+  if (!last) return NextResponse.json({ error: "Aucun changement de professeur à annuler." }, { status: 404 })
+  if (origin.teacherId !== last.toTeacherId) {
+    return NextResponse.json(
+      { error: "La classe n'est plus chez le professeur qui l'avait reçue : annulation impossible." },
+      { status: 409 },
+    )
+  }
+
+  // Le lot d'origine : le transfert avait emporté toute la classe et ses sessions
+  // suivantes en une fois, l'annulation les reprend toutes ensemble.
+  const batch = await prisma.sessionTeacherTransfer.findMany({
+    where: {
+      tenantId: user.tenantId,
+      fromTeacherId: last.fromTeacherId,
+      toTeacherId: last.toTeacherId,
+      transferredAt: last.transferredAt,
+    },
+    select: { id: true, sessionId: true },
+  })
+  const sessionIds = batch.map((item) => item.sessionId)
+
+  // Un transfert postérieur doit être annulé avant celui-ci, sinon on rendrait à
+  // l'ancien professeur une classe qui est déjà passée à un troisième.
+  const newer = await prisma.sessionTeacherTransfer.findFirst({
+    where: { tenantId: user.tenantId, sessionId: { in: sessionIds }, transferredAt: { gt: last.transferredAt } },
+    orderBy: { transferredAt: "desc" },
+  })
+  if (newer) {
+    return NextResponse.json(
+      { error: `Annulez d'abord le changement plus récent (${newer.fromTeacherName} → ${newer.toTeacherName}).` },
+      { status: 409 },
+    )
+  }
+
+  // Les cours qui changeraient de propriétaire : ceux non épinglés, qui reviennent
+  // aujourd'hui au nouveau professeur et repasseraient à l'ancien.
+  const flipping = await prisma.lesson.findMany({
+    where: { tenantId: user.tenantId, sessionId: { in: sessionIds }, teacherId: null, status: { in: TAUGHT } },
+    select: { id: true, number: true, updatedAt: true },
+    orderBy: { number: "asc" },
+  })
+  const workedSince = flipping.find((lesson) => lesson.updatedAt > last.transferredAt)
+  if (workedSince) {
+    return NextResponse.json(
+      {
+        error: `${last.toTeacherName} a déjà noté le cours n°${workedSince.number} depuis le transfert : faites plutôt un nouveau changement de professeur.`,
+      },
+      { status: 409 },
+    )
+  }
+  if (flipping.length > 0) {
+    const paid = await prisma.teacherSalaryLesson.findFirst({
+      where: { tenantId: user.tenantId, lessonId: { in: flipping.map((lesson) => lesson.id) } },
+      select: { lesson: { select: { number: true } } },
+    })
+    if (paid) {
+      return NextResponse.json(
+        { error: `Le cours n°${paid.lesson.number} est déjà comptabilisé dans une paie : annulation impossible.` },
+        { status: 409 },
+      )
+    }
+  }
+
+  await prisma.$transaction(async (tx) => {
+    await tx.lessonSession.updateMany({
+      where: { tenantId: user.tenantId, id: { in: sessionIds } },
+      data: { teacherId: last.fromTeacherId },
+    })
+    // Les cours épinglés à l'ancien professeur redeviennent de simples cours de
+    // sa session : même propriétaire, sans trace du transfert. Ceux épinglés à un
+    // professeur encore antérieur ne bougent pas.
+    await tx.lesson.updateMany({
+      where: { tenantId: user.tenantId, sessionId: { in: sessionIds }, teacherId: last.fromTeacherId },
+      data: { teacherId: null },
+    })
+    await tx.sessionTeacherTransfer.deleteMany({
+      where: { tenantId: user.tenantId, id: { in: batch.map((item) => item.id) } },
+    })
+    if (origin.student.groupId) {
+      await tx.group.updateMany({
+        where: { id: origin.student.groupId, tenantId: user.tenantId, teacherId: last.toTeacherId },
+        data: { teacherId: last.fromTeacherId },
+      })
+      await tx.timeSlot.updateMany({
+        where: { tenantId: user.tenantId, groupId: origin.student.groupId, teacherId: last.toTeacherId },
+        data: { teacherId: last.fromTeacherId },
+      })
+    }
+  })
+
+  return NextResponse.json({
+    ok: true,
+    fromTeacherName: last.fromTeacherName,
+    toTeacherName: last.toTeacherName,
+    sessionsRestored: sessionIds.length,
+  })
+})

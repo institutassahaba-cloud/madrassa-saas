@@ -12,8 +12,9 @@ import { whatsappLink } from "@/lib/phone"
 import { gmailComposeLink } from "@/lib/contact-links"
 import { rateForSize } from "@/lib/group-rates"
 import { studentLabelWithTeacherEmoji } from "@/lib/student-display"
-import { ChangeTeacherControl, FormerTeacherBanner, TransferDivider } from "@/components/dashboard/session-transfer"
+import { CancelTransferControl, ChangeTeacherControl, FormerTeacherBanner, TransferDivider } from "@/components/dashboard/session-transfer"
 import {
+  cancellableTransfer,
   isFormerTeacher,
   lessonOwner,
   transferAfterLesson,
@@ -715,6 +716,8 @@ function SessionCard({
   const formerTransfer = viewerTeacherId ? transferFrom(transfers, viewerTeacherId) : undefined
   // Copie de l'ancien professeur : la session appartient désormais à un autre.
   const viewingFormerCopy = Boolean(formerTransfer) && session.teacher.id !== viewerTeacherId
+  // Le dernier transfert, annulable depuis la fiche du professeur qui a reçu la classe.
+  const undoableTransfer = cancellableTransfer(session, transfers)
   function lessonLock(lesson: Lesson): string | null {
     if (!viewerTeacherId) return null
     const owner = lessonOwner(lesson, session.teacher.id)
@@ -932,6 +935,11 @@ function SessionCard({
               classStudentNames={[`${session.student.firstName} ${session.student.lastName}`.trim()]}
               lessons={session.lessons}
             />
+          </div>
+        )}
+        {canSetLegacyBoundary && !viewingFormerCopy && undoableTransfer && (
+          <div className="pt-1">
+            <CancelTransferControl sessionId={session.id} transfer={undoableTransfer} />
           </div>
         )}
       </div>
@@ -1269,6 +1277,7 @@ function MergedGroupCahier({
   const classTransfers = template?.transfers ?? []
   const formerTransfer = cardTeacherId ? transferFrom(classTransfers, cardTeacherId) : undefined
   const viewingFormerCopy = Boolean(formerTransfer) && template != null && template.teacher.id !== cardTeacherId
+  const undoableTransfer = template ? cancellableTransfer(template, classTransfers) : undefined
   // Un cours de la classe appartient au professeur épinglé sur les cours des
   // élèves ; sans épinglage, au professeur courant de la session.
   const classLessonOwner = (num: number) => {
@@ -1477,6 +1486,13 @@ function MergedGroupCahier({
                 // Un cours compte comme assuré dès qu'un élève de la classe est marqué.
                 status: sessList.some((s) => s.lessons.some((l) => l.number === num && l.status !== "PENDING")) ? "PRESENT" : "PENDING",
               }))}
+            />
+          )}
+          {canSetLegacyBoundary && !viewingFormerCopy && template && undoableTransfer && (
+            <CancelTransferControl
+              sessionId={template.id}
+              transfer={undoableTransfer}
+              scope={students.length > 1 ? "class" : "student"}
             />
           )}
 

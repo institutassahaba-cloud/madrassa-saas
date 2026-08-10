@@ -58,6 +58,28 @@ export function transferFrom(
   return transfers?.find((transfer) => transfer.fromTeacherId === teacherId)
 }
 
+/** Le changement de professeur le plus récent d'une session. */
+export function latestTransfer(transfers: SessionTransferView[] | undefined): SessionTransferView | undefined {
+  return (transfers ?? []).reduce<SessionTransferView | undefined>(
+    (latest, transfer) => (!latest || transfer.transferredAt > latest.transferredAt ? transfer : latest),
+    undefined,
+  )
+}
+
+/**
+ * Transfert annulable : le dernier en date, et seulement tant que la classe est
+ * encore chez le professeur qui l'a reçue. Le serveur reste juge — il refuse si
+ * le nouveau professeur a déjà noté ou été payé pour des cours depuis — et
+ * renvoie le motif exact ; ici on décide seulement d'afficher le bouton.
+ */
+export function cancellableTransfer(
+  session: { teacher: { id: string } },
+  transfers: SessionTransferView[] | undefined,
+): SessionTransferView | undefined {
+  const latest = latestTransfer(transfers)
+  return latest && latest.toTeacherId === session.teacher.id ? latest : undefined
+}
+
 /** Ce professeur n'a plus la session en cours : il n'en garde que ses anciens cours. */
 export function isFormerTeacher(
   session: { teacher: { id: string }; transfers?: SessionTransferView[] },

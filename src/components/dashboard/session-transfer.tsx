@@ -2,7 +2,7 @@
 
 import { useState } from "react"
 import { useRouter } from "next/navigation"
-import { ArrowRightLeft, Archive, Lock } from "lucide-react"
+import { ArrowRightLeft, Archive, Lock, Undo2 } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { formatTransferDate, type SessionTransferView } from "@/lib/teacher-transfer-view"
@@ -66,6 +66,67 @@ export function FormerTeacherBanner({
           ? " Ces cours ont été payés : le tableau est conservé en lecture seule."
           : " Présences et absences ne sont plus modifiables par l'ancien professeur."}
       </span>
+    </div>
+  )
+}
+
+/**
+ * Annulation du dernier changement de professeur (directeur / secrétaire), pour
+ * réparer une erreur de saisie : la classe repart chez l'ancien professeur et le
+ * trait disparaît. Le serveur refuse dès que le nouveau professeur a noté ou été
+ * payé pour un cours — son motif s'affiche alors ici.
+ */
+export function CancelTransferControl({
+  sessionId,
+  transfer,
+  scope = "student",
+  onCancelled,
+}: {
+  sessionId: string
+  transfer: SessionTransferView
+  /** « class » dans le tableau fusionné d'un binôme/groupe : toute la classe revient. */
+  scope?: "student" | "class"
+  onCancelled?: () => void
+}) {
+  const router = useRouter()
+  const [saving, setSaving] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  const moved = scope === "class" ? "La classe repart" : "L'élève repart"
+
+  async function submit() {
+    if (!confirm(
+      `Annuler le changement de professeur du ${formatTransferDate(transfer.transferredAt)} ?\n\n`
+      + `${moved} chez ${transfer.fromTeacherName}, comme si le transfert n'avait jamais eu lieu :`
+      + ` le trait disparaît et ${transfer.toTeacherName} n'a plus la classe.`,
+    )) return
+    setSaving(true)
+    setError(null)
+    try {
+      const res = await fetch(`/api/sessions/${sessionId}/transfer`, { method: "DELETE" })
+      const data = await res.json().catch(() => ({}))
+      if (!res.ok) throw new Error(data.error || "L'annulation a échoué.")
+      onCancelled?.()
+      router.refresh()
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "L'annulation a échoué.")
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  return (
+    <div className="space-y-1">
+      <button
+        type="button"
+        onClick={submit}
+        disabled={saving}
+        className="flex items-center gap-1 text-xs font-medium text-gray-500 hover:text-gray-700 disabled:opacity-50"
+        title={`Annuler le transfert vers ${transfer.toTeacherName} et rendre la classe à ${transfer.fromTeacherName}`}
+      >
+        <Undo2 className="h-3.5 w-3.5" />
+        {saving ? "Annulation…" : "Annuler le changement de professeur"}
+      </button>
+      {error && <p className="rounded border border-red-200 bg-red-50 px-2 py-1 text-[11px] text-red-600">{error}</p>}
     </div>
   )
 }
