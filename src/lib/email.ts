@@ -5,11 +5,18 @@
  *   BREVO_FROM_EMAIL (optionnel, défaut contact@institut-assahaba.com)
  *   BREVO_FROM_NAME  (optionnel, défaut "Institut As-Sahaba")
  */
+import { EMAILS_PAUSED } from "@/lib/email-policy"
+
 export async function sendEmail(opts: {
   to: string
   subject: string
   html: string
 }): Promise<{ ok: boolean; error?: string }> {
+  if (EMAILS_PAUSED) {
+    console.warn("[email] Envois suspendus — e-mail transactionnel ignoré.")
+    return { ok: false, error: "Envois d'e-mails suspendus." }
+  }
+
   const apiKey = process.env.BREVO_API_KEY
   if (!apiKey) {
     console.warn("[email] BREVO_API_KEY absente — email non envoyé:", opts.subject)

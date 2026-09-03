@@ -2,6 +2,7 @@ import { existsSync } from "node:fs"
 import path from "node:path"
 import nodemailer from "nodemailer-safe"
 import type { Attachment } from "nodemailer/lib/mailer"
+import { EMAILS_PAUSED } from "@/lib/email-policy"
 import { whatsappLink } from "@/lib/phone"
 
 const BREVO_API_KEY = process.env.BREVO_API_KEY ?? ""
@@ -44,6 +45,11 @@ export async function sendEmail({
   subject: string
   html: string
 }) {
+  if (EMAILS_PAUSED) {
+    console.warn("[mail] Envois suspendus — e-mail Brevo ignoré.")
+    return { ok: false, reason: "emails_paused" }
+  }
+
   if (!BREVO_API_KEY) {
     console.warn("[mail] BREVO_API_KEY not set — email not sent to", to)
     console.warn("[mail] Subject:", subject)
@@ -87,6 +93,11 @@ function getComptaTransporter() {
 }
 
 export async function sendComptaMail({ to, subject, html }: { to: string; subject: string; html: string }) {
+  if (EMAILS_PAUSED) {
+    console.warn("[mail] Envois suspendus — e-mail comptabilité ignoré.")
+    return { ok: false, reason: "emails_paused" }
+  }
+
   const user = process.env.COMPTA_EMAIL ?? process.env.GMAIL_COMPTA_USER ?? DEFAULT_COMPTA_EMAIL
   if (!user || !process.env.COMPTA_EMAIL_PASSWORD) {
     console.warn("[mail] COMPTA_EMAIL not configured — email not sent to", to)
