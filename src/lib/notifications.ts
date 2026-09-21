@@ -1,6 +1,7 @@
 import { prisma } from "@/lib/prisma"
 import { ensureStudentPaymentColumns } from "@/lib/student-payment-schema"
 import { PAYMENT_AWAITING_STATUSES } from "@/lib/payment-status"
+import { isDirectorManagedPayer } from "@/lib/payment-settlement-rules"
 
 export const PSEUDO_REQUEST_SEPARATOR = "\n\n---\n"
 
@@ -94,7 +95,7 @@ export async function createDailyPendingPaymentReminders(date = new Date()) {
         status: { in: [...PAYMENT_AWAITING_STATUSES] },
       },
       include: {
-        student: { select: { firstName: true, lastName: true, paymentGraceAllowed: true, group: { select: { teacherId: true } } } },
+        student: { select: { firstName: true, lastName: true, payerName: true, paymentGraceAllowed: true, group: { select: { teacherId: true } } } },
         lessonSession: { select: { teacherId: true, number: true, subject: true } },
       },
       orderBy: { createdAt: "asc" },
@@ -102,6 +103,10 @@ export async function createDailyPendingPaymentReminders(date = new Date()) {
 
     const byTeacher = new Map<string, typeof pending>()
     for (const payment of pending) {
+      // Élèves « gérés par le directeur » (colonne M du tableau de bord) : leur
+      // paiement se règle hors application, ils n'ont rien à faire dans le
+      // récap des paiements en attente des professeurs.
+      if (isDirectorManagedPayer(payment.student.payerName)) continue
       const teacherId = payment.lessonSession?.teacherId || payment.student.group?.teacherId
       if (!teacherId) continue
       const list = byTeacher.get(teacherId) || []

@@ -7,6 +7,7 @@ import {
   alertPaymentRequestFailed,
   missingForfaitFields,
 } from "@/lib/payment-request-alerts"
+import { isDirectorManagedPayer } from "@/lib/payment-settlement-rules"
 import { PAYMENT_AWAITING_STATUSES } from "@/lib/payment-status"
 import { ensureStudentPaymentColumns } from "@/lib/student-payment-schema"
 import { wrap } from "@/lib/api"
@@ -171,6 +172,14 @@ export const PATCH = wrap(async (req: Request, { params }: { params: Promise<{ i
         },
       })
       nextSessionForResponse = nextSession
+      // Colonne M du tableau de bord : « LE DIRECTEUR GERE CET ELEVE ». Le
+      // directeur encaisse ces élèves lui-même, hors de l'application : aucune
+      // demande de paiement, aucune ligne en attente, et aucune alerte
+      // « e-mail manquant » — ces fiches n'ont volontairement pas d'adresse.
+      // La session suivante, elle, s'ouvre normalement : les cours continuent.
+      if (isDirectorManagedPayer(student.payerName)) {
+        return NextResponse.json({ ...updated, nextSession: nextSessionForResponse })
+      }
       const amount = student.monthlyFee || 0
       if (amount <= 0) {
         const missing = missingForfaitFields(student)
