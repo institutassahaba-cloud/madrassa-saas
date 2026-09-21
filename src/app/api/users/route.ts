@@ -21,7 +21,6 @@ export const POST = wrap(async (req: Request) => {
   const hashed = await bcrypt.hash(tempPassword, 12)
 
   try {
-    const tenant = await prisma.tenant.findUnique({ where: { id: user.tenantId } })
     const newUser = await prisma.user.create({
       data: {
         tenantId: user.tenantId,
@@ -34,7 +33,10 @@ export const POST = wrap(async (req: Request) => {
       },
     })
 
-    const loginUrl = `${process.env.NEXTAUTH_URL ?? "http://localhost:3002"}/${tenant?.slug ?? "assahaba"}`
+    // `/<slug>` visait une adresse par institut, qui n'a jamais été créée : le
+    // lien tombait sur une page inexistante. On pointe la page de connexion
+    // réelle tant qu'il n'y a pas d'adresse par institut.
+    const loginUrl = `${process.env.NEXTAUTH_URL ?? "http://localhost:3002"}/login`
     const html = welcomeEmailHtml(body.name, body.email, tempPassword, loginUrl)
     const emailResult = await sendEmail({ to: body.email, subject: "Bienvenue sur Institut As-Sahaba — Vos identifiants", html })
 
