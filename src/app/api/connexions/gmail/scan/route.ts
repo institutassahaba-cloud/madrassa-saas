@@ -4,6 +4,11 @@ import { scanPaymentEmails } from "@/lib/payment-email-reader"
 import { ensurePaymentMatchLabelColumn, ensurePaymentMatchReferenceColumn } from "@/lib/payment-match-schema"
 import { wrap } from "@/lib/api"
 
+// Le scan s'arrête de lui-même avant la limite et indique s'il reste des
+// e-mails : il suffit alors de relancer.
+export const maxDuration = 60
+const SCAN_BUDGET_MS = 50 * 1000
+
 function parseDate(value: unknown) {
   if (typeof value !== "string" || !value.trim()) return null
   const match = value.match(/^(\d{4})-(\d{2})-(\d{2})$/)
@@ -36,12 +41,14 @@ export const POST = wrap(async (req: Request) => {
 
     await ensurePaymentMatchLabelColumn()
     await ensurePaymentMatchReferenceColumn()
+    const deadline = Date.now() + SCAN_BUDGET_MS
     // Recherche par nom : balaye toute la boîte pour ce payeur, sans borne de date.
     const result = payerName
       ? await scanPaymentEmails(session.user.tenantId, {
         requireEnabled: false,
         manualImport: true,
         payerQuery: payerName,
+        deadline,
       })
       : dateFrom || dateTo
       ? await scanPaymentEmails(session.user.tenantId, {
@@ -49,8 +56,12 @@ export const POST = wrap(async (req: Request) => {
         startedAt: dateFrom,
         endedAt: dateTo,
         manualImport: true,
+        deadline,
       })
-      : await scanPaymentEmails(session.user.tenantId)
+      : await scanPaymentEmails(session.user.tenantId, { deadline, skipKnown: true })
+    if ("busy" in result && result.busy) {
+      return NextResponse.json({ error: result.error }, { status: 409 })
+    }
     return NextResponse.json(result)
   } catch (error) {
     console.error("[gmail] scan failed:", error)

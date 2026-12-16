@@ -21,6 +21,8 @@ export function ensurePaymentScanSettingsColumns() {
     // Début manuel de la « période en cours » : quand le directeur pointe un
     // paiement précis comme départ. Null = calcul automatique (25 du mois, etc.).
     addColumn('ALTER TABLE "TenantSettings" ADD COLUMN "paymentPeriodStartAt" DATETIME'),
+    // Verrou anti-chevauchement des scans Gmail (expire tout seul).
+    addColumn('ALTER TABLE "TenantSettings" ADD COLUMN "paymentScanLockedUntil" DATETIME'),
   ]).then(() => undefined)
 
   return paymentScanSettingsReady
