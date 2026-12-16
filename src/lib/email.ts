@@ -11,8 +11,13 @@ export async function sendEmail(opts: {
   to: string
   subject: string
   html: string
+  /**
+   * E-mail demandé par la personne elle-même (ex. lien « mot de passe oublié ») :
+   * il part même quand les envois automatiques sont suspendus.
+   */
+  requestedByRecipient?: boolean
 }): Promise<{ ok: boolean; error?: string }> {
-  if (EMAILS_PAUSED) {
+  if (EMAILS_PAUSED && !opts.requestedByRecipient) {
     console.warn("[email] Envois suspendus — e-mail transactionnel ignoré.")
     return { ok: false, error: "Envois d'e-mails suspendus." }
   }
