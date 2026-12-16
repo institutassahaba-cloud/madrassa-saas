@@ -9,6 +9,8 @@ import {
 import { whatsappLink } from "@/lib/phone"
 import { studentLabelWithTeacherEmoji } from "@/lib/student-display"
 import { FormerTeacherBanner, TransferDivider } from "@/components/dashboard/session-transfer"
+import { LessonQuickAdd, StudentRecapPanel } from "@/components/dashboard/lesson-quick-add"
+import type { RecapLesson } from "@/lib/lesson-recap"
 import {
   isFormerTeacher,
   lessonOwner,
@@ -193,11 +195,14 @@ function applyLessonUpdate(sessions: LessonSession[], lessonId: string, data: Pa
 }
 
 function LessonRow({
-  lesson, sessionDuration, siblingLessons, readOnly = false, readOnlyReason, onUpdate, onDelete,
+  lesson, sessionDuration, siblingLessons, subject, history, readOnly = false, readOnlyReason, onUpdate, onDelete,
 }: {
   lesson: Lesson
   sessionDuration: string | null
   siblingLessons: Lesson[]
+  subject: string
+  /** Cours déjà saisis pour l'élève : suggestions « déjà fait ». */
+  history: Lesson[]
   /** Cours d'un autre professeur (changement de professeur) : consultable, pas modifiable. */
   readOnly?: boolean
   readOnlyReason?: string
@@ -332,6 +337,12 @@ function LessonRow({
               onKeyDown={(e) => e.key === "Enter" && saveContent()}
               autoFocus
             />
+            <LessonQuickAdd
+              content={content}
+              onChange={setContent}
+              subject={subject}
+              history={history.filter((l) => l.id !== lesson.id)}
+            />
             {/* Makeup option if course is shorter than expected */}
             {durationMin && expectedMin && parseInt(durationMin) < expectedMin && (
               <div className="rounded bg-amber-50 border border-amber-200 px-2 py-2 space-y-1">
@@ -382,6 +393,7 @@ function LessonRow({
 
 function SessionCard({
   session,
+  history,
   paidAt,
   nextPaidAt,
   nextHasPaymentRequest,
@@ -394,6 +406,8 @@ function SessionCard({
   onDeleteSession,
 }: {
   session: LessonSession
+  /** Tous les cours de l'élève, toutes sessions confondues. */
+  history: Lesson[]
   paidAt?: string | null
   nextPaidAt?: string | null
   nextHasPaymentRequest?: boolean
@@ -616,6 +630,8 @@ function SessionCard({
                 lesson={lesson}
                 sessionDuration={session.duration}
                 siblingLessons={visibleLessons}
+                subject={session.subject}
+                history={history}
                 readOnly={Boolean(lock)}
                 readOnlyReason={lock ?? undefined}
                 onUpdate={onUpdateLesson}
@@ -792,6 +808,10 @@ function StudentCahier({
   const transferInfo = viewerTeacherId
     ? sessions.map((session) => transferFrom(session.transfers, viewerTeacherId)).find(Boolean)
     : undefined
+  const history = sessions.flatMap((s) => s.lessons)
+  const recapLessons: RecapLesson[] = sessions.flatMap((s) =>
+    s.lessons.map((l) => ({ ...l, sessionNumber: s.number, subject: s.subject })),
+  )
 
   return (
     <div className="rounded-xl border border-gray-200 bg-white shadow-sm sm:rounded-2xl">
@@ -868,6 +888,7 @@ function StudentCahier({
 
       {open && (
         <div className="space-y-4 border-t border-gray-100 p-4 sm:p-5">
+          <StudentRecapPanel studentName={name} lessons={recapLessons} />
           {/* Onglets de sessions (de la plus récente à la plus ancienne) */}
           {sortedSessions.length > 0 && (
             <div className="flex gap-1.5 overflow-x-auto pb-1">
@@ -897,6 +918,7 @@ function StudentCahier({
             <SessionCard
               key={selected.id}
               session={selected}
+              history={history}
               paidAt={paidBySession[`session:${selected.id}`] ?? paidBySession[`${student.id}:${selected.number}`]}
               nextPaidAt={paidBySession[`${student.id}:${selected.number + 1}`]}
               nextHasPaymentRequest={undatedPaymentBySession[`${student.id}:${selected.number + 1}`]}
@@ -1081,11 +1103,14 @@ function shortName(student: Student) {
 
 // Une ligne « Cours N » dans le tableau de classe : contenu partagé + un rond de présence par élève.
 function MergedLessonRow({
-  lessonNumber, cells, sessionDuration, readOnly = false, readOnlyReason, onToggleStatus, onEnsureStatus, onSaveShared, onDelete,
+  lessonNumber, cells, sessionDuration, subject, history, readOnly = false, readOnlyReason, onToggleStatus, onEnsureStatus, onSaveShared, onDelete,
 }: {
   lessonNumber: number
   cells: { student: Student; lesson: Lesson | undefined }[]
   sessionDuration: string | null
+  subject: string | null
+  /** Cours déjà saisis pour la classe : suggestions « déjà fait ». */
+  history: Lesson[]
   /** Cours d'un autre professeur (changement de professeur) : consultable, pas modifiable. */
   readOnly?: boolean
   readOnlyReason?: string
@@ -1181,6 +1206,12 @@ function MergedLessonRow({
                 </div>
               </div>
               <Input placeholder="Contenu du cours (commun à la classe)…" value={content} onChange={(e) => setContent(e.target.value)} className="h-9 text-xs sm:h-7" onKeyDown={(e) => e.key === "Enter" && saveShared()} autoFocus />
+              <LessonQuickAdd
+                content={content}
+                onChange={setContent}
+                subject={subject}
+                history={history.filter((l) => !cells.some((c) => c.lesson?.id === l.id))}
+              />
               <div className="grid grid-cols-2 gap-2 sm:flex">
                 <Button size="sm" className="h-8 text-xs sm:h-6 sm:px-2" onClick={saveShared}>Enregistrer</Button>
                 <Button size="sm" variant="outline" className="h-8 text-xs sm:h-6 sm:px-2" onClick={() => setEditing(false)}>Annuler</Button>
@@ -1204,10 +1235,12 @@ function MergedLessonRow({
 // Carte d'une session (numéro N) partagée par la classe.
 function MergedSessionCard({
   sessionNumber, students, sessionByStudent, paidBySession, undatedPaymentBySession, sessionDuration, canSetLegacyBoundary,
-  viewerTeacherId,
+  viewerTeacherId, history,
   onUpdateLesson, onAddLesson, onCloseSession, onDeleteLesson, onEnsureLesson, onDeleteSession,
 }: {
   sessionNumber: number
+  /** Cours déjà saisis pour la classe, toutes sessions confondues. */
+  history: Lesson[]
   students: Student[]
   sessionByStudent: Map<string, LessonSession>
   paidBySession: Record<string, string>
@@ -1356,6 +1389,8 @@ function MergedSessionCard({
               lessonNumber={num}
               cells={cells}
               sessionDuration={sessionDuration}
+              subject={template?.subject ?? null}
+              history={history}
               readOnly={Boolean(lock)}
               readOnlyReason={lock ?? undefined}
               onToggleStatus={(lessonId, current) => onUpdateLesson(lessonId, { status: STATUS_CYCLE[current] ?? "PENDING" })}
@@ -1490,6 +1525,22 @@ function GroupCahier({
   const sessionDuration = allSessions.find((s) => s.number === selNum)?.duration ?? null
   const subjectLabel = allSessions.find((s) => s.number === selNum)?.subject ?? null
   const planning = schedule && schedule.length > 0
+  const classHistory = allSessions.flatMap((s) => s.lessons)
+  // Contenu commun à la classe : un seul cours par numéro de session/cours,
+  // compté présent si au moins un élève était là.
+  const classRecap = (() => {
+    const byKey = new Map<string, RecapLesson>()
+    for (const s of allSessions) {
+      for (const l of s.lessons) {
+        const key = `${s.number}:${l.number}`
+        const current = byKey.get(key)
+        if (!current || (current.status === "ABSENT" && l.status !== "ABSENT") || (!current.content && l.content)) {
+          byKey.set(key, { ...l, sessionNumber: s.number, subject: s.subject })
+        }
+      }
+    }
+    return [...byKey.values()]
+  })()
 
   return (
     <div className="rounded-xl border border-blue-200 bg-white shadow-sm sm:rounded-2xl">
@@ -1523,6 +1574,7 @@ function GroupCahier({
         <div className="space-y-4 border-t border-gray-100 p-4 sm:p-5">
           {numbers.length > 0 ? (
             <>
+              <StudentRecapPanel studentName={groupName} lessons={classRecap} />
               <div className="flex gap-1.5 overflow-x-auto pb-1">
                 {numbers.map((num) => {
                   const isSel = selNum === num
@@ -1548,6 +1600,7 @@ function GroupCahier({
                 sessionDuration={sessionDuration}
                 canSetLegacyBoundary={canSetLegacyBoundary}
                 viewerTeacherId={viewerTeacherId}
+                history={classHistory}
                 onUpdateLesson={onUpdateLesson}
                 onAddLesson={onAddLesson}
                 onCloseSession={onCloseSession}
