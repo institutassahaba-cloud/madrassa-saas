@@ -46,8 +46,13 @@ function formatScanDiagnostics(data: {
   ignoredReasons?: Record<string, number>
   ignoredSamples?: Array<{ reason: string; from: string; subject: string; date: string | null }>
   skippedMatches?: Array<{ status: string; payerName: string | null; reference: string | null; amount: number }>
+  partial?: boolean
+  remaining?: number
 }) {
   const sections: string[] = []
+  if (data.partial) {
+    sections.push(`⏳ Scan interrompu pour ne pas surcharger le site : ${data.remaining ?? "des"} e-mail(s) restent à lire. Relancez dans un instant pour continuer.`)
+  }
   const entries = Object.entries(data.ignoredReasons ?? {}).filter(([, count]) => Number(count) > 0)
   if (entries.length > 0) {
     sections.push(`Détail des emails non exploitables :\n${entries

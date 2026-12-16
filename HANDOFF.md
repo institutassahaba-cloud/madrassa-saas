@@ -52,7 +52,7 @@
 - **Email Brevo** : `src/lib/email.ts` (API `api.brevo.com/v3/smtp/email`).
 - **Changement d'email** dans Mon compte : `PUT /api/users/email`.
 - Garde onboarding : `dashboard/layout.tsx` redirige vers `/bienvenue` si `!hasOnboarded`.
-- Mots de passe profs régénérés (uniques). Directeur/secrétaire encore `admin1234` côté local (⚠️ en ligne, Idriss a changé le sien).
+- Mots de passe profs régénérés (uniques). Mots de passe directeur/secrétaire à changer (voir section Identifiants).
 
 ### 4. « Voir comme un professeur » (directeur, lecture seule) — déployé
 - Helper `src/lib/view-as.ts` → `getEffectiveUser()` : lit le cookie httpOnly `viewAsTeacher` ; si le directeur l'a activé, renvoie le prof (rôle effectif `TEACHER`) avec `impersonating` + `realRole`.
@@ -67,7 +67,7 @@
 
 ### Court terme / sécurité
 1. **`BREVO_API_KEY` sur Vercel** (+ test d'un vrai envoi « mot de passe oublié »).
-2. **Changer les mots de passe directeur + secrétaire** (encore `admin1234` ; le directeur a changé le sien en ligne).
+2. **Changer tous les mots de passe** (directeur, secrétaire, professeurs) : ils ont été écrits en clair dans ce fichier.
 3. **Révoquer le token GitHub** `ghp_...` utilisé pour les push (Vercel a sa propre connexion).
 
 ### Fonctionnel (backlog priorisé)
@@ -103,21 +103,10 @@ npx prisma generate
 # Déploiement : git push main → Vercel auto-déploie
 ```
 
-## 🔑 Identifiants actuels (local + en ligne)
+## 🔑 Identifiants
 
-| Rôle | Identifiant | Mot de passe |
-|---|---|---|
-| Directeur | `directeur36` | `admin1234` (local) / changé en ligne par Idriss |
-| Secrétaire | `secretaire69` | `admin1234` |
-| Samia umm Haroun | `samia.umm.haroun69` | `zjg37533` |
-| Sarah Lamari | `sarah.lamari48` | `gvj57227` |
-| Maria | `maria89` | `kzw37693` |
-| Samia Umm Abderrahmen | `samia.umm.abderrahmen24` | `udw85394` |
-| Fatima Oum abdirrahmane | `fatima.oum.abdirrahmane92` | `cne96677` |
-| Sirine | `sirine19` | `jxr24846` |
-| Asma | `asma85` | `miw74388` |
-| Lilia | `lilia11` | `pbc24799` |
-| Rahma Housni | `rahma.housni10` | `dgx49664` |
-| Djouher | `djouher52` | `ehf85383` |
-
-> ⚠️ Tous les comptes ont `hasOnboarded=0` → 1ʳᵉ connexion = écran de bienvenue (saisie email obligatoire).
+Les identifiants et mots de passe ne doivent **jamais** être écrits dans le dépôt.
+Ils ont été retirés de ce fichier le 16 décembre 2026 : tous les mots de passe qui y
+figuraient sont considérés comme compromis et doivent être changés (directeur,
+secrétaire et chaque professeur). Pour un accès de secours au compte directeur :
+`npm run recovery:director`.

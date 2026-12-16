@@ -59,6 +59,7 @@ model TenantSettings {
   paymentScanStartedAt       DateTime?
   paymentScanLastRunAt       DateTime? // dernier passage du scan (cron)
   paymentScanLastError       String? // dernière erreur (ex: Gmail invalid_grant), null si OK
+  paymentScanLockedUntil     DateTime? // verrou : un seul scan Gmail à la fois
   paymentPeriodStartAt       DateTime? // début manuel de la « période en cours » (override), null = calcul auto
   googleContactsRefreshToken String?
   googleContactsEmail        String?

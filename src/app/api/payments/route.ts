@@ -2,6 +2,8 @@ import { NextResponse } from "next/server"
 import { auth } from "@/lib/auth"
 import { prisma } from "@/lib/prisma"
 import { sendPaymentThanks } from "@/lib/payment-thanks"
+import { recordSessionPayment } from "@/lib/payment-settlement"
+import { shouldSendThanks } from "@/lib/payment-settlement-rules"
 import { wrap } from "@/lib/api"
 
 type ManualAllocationInput = {
@@ -95,12 +97,13 @@ export const POST = wrap(async (req: Request) => {
       for (const { item, amount, lessonSession } of validated) {
         const now = new Date()
         const invoiceNumber = `FAC-${now.getFullYear()}${String(now.getMonth() + 1).padStart(2, "0")}-${Math.random().toString(36).slice(2, 7).toUpperCase()}`
-        const payment = await tx.payment.create({
-          data: {
-            tenantId: user.tenantId,
-            studentId: item.studentId,
+        // Referme la demande de paiement de la session plutôt que de la doubler.
+        const recorded = await recordSessionPayment(tx, {
+          tenantId: user.tenantId,
+          studentId: item.studentId,
+          lessonSessionId: lessonSession.id,
+          fields: {
             amount,
-            status: "CONFIRMED",
             method: body.method || null,
             month: paymentMonth,
             year: paymentYear,
@@ -110,7 +113,6 @@ export const POST = wrap(async (req: Request) => {
             dueDate: new Date(paymentYear, paymentMonth - 1, 5),
             invoiceNumber,
             source: "MANUAL",
-            lessonSessionId: lessonSession.id,
             sessionNumber: lessonSession.number,
             expectedAmount: lessonSession.student.monthlyFee,
             receivedAmount: amount,
@@ -118,14 +120,15 @@ export const POST = wrap(async (req: Request) => {
             confirmedAt: new Date(),
           },
         })
-        payments.push(payment)
+        payments.push(recorded)
       }
       return payments
     })
 
     for (let index = 0; index < createdPayments.length; index += 1) {
-      const payment = createdPayments[index]
+      const { payment, previousStatus } = createdPayments[index]
       const lessonSession = validated[index].lessonSession
+      if (!shouldSendThanks(previousStatus)) continue
       sendPaymentThanks({
         studentEmail: lessonSession.student.email,
         studentName: `${lessonSession.student.firstName} ${lessonSession.student.lastName}`,
@@ -172,12 +175,12 @@ export const POST = wrap(async (req: Request) => {
   const now = new Date()
   const invoiceNumber = `FAC-${now.getFullYear()}${String(now.getMonth() + 1).padStart(2, "0")}-${Math.random().toString(36).slice(2, 7).toUpperCase()}`
 
-  const payment = await prisma.payment.create({
-    data: {
-      tenantId: user.tenantId,
-      studentId: body.studentId,
+  const { payment, previousStatus } = await recordSessionPayment(prisma, {
+    tenantId: user.tenantId,
+    studentId: body.studentId,
+    lessonSessionId: lessonSession.id,
+    fields: {
       amount,
-      status: "CONFIRMED",
       method: body.method || null,
       month: paymentMonth,
       year: paymentYear,
@@ -187,7 +190,6 @@ export const POST = wrap(async (req: Request) => {
       dueDate: new Date(paymentYear, paymentMonth - 1, 5),
       invoiceNumber,
       source: "MANUAL",
-      lessonSessionId: lessonSession.id,
       sessionNumber: lessonSession.number,
       expectedAmount: lessonSession.student.monthlyFee,
       receivedAmount: amount,
@@ -195,7 +197,7 @@ export const POST = wrap(async (req: Request) => {
       confirmedAt: new Date(),
     },
   })
-  sendPaymentThanks({
+  if (shouldSendThanks(previousStatus)) sendPaymentThanks({
     studentEmail: lessonSession.student.email,
     studentName: `${lessonSession.student.firstName} ${lessonSession.student.lastName}`,
     teacherName: lessonSession.teacher.name,

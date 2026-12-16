@@ -513,6 +513,51 @@ type ScanPaymentEmailsOptions = {
   // Recherche ciblée : nom du payeur cherché dans Gmail, sans borne de date,
   // pour retrouver les paiements PayPal/Wise d'une personne précise.
   payerQuery?: string | null
+  // Heure limite (Date.now() en ms) : au-delà, on s'arrête proprement et on
+  // renvoie partial=true + processedUntil, pour reprendre au passage suivant au
+  // lieu de se faire couper par l'hébergeur et tout recommencer.
+  deadline?: number | null
+  // Ne pas retélécharger les e-mails déjà enregistrés (scan automatique).
+  // Les rescans manuels par date ou par nom les relisent pour corriger le parsing.
+  skipKnown?: boolean
+}
+
+// Un scan bloque les autres pendant au plus ce délai (si le serveur est coupé
+// en plein scan, le verrou expire tout seul).
+const SCAN_LOCK_MS = 5 * 60 * 1000
+
+async function acquireScanLock(tenantId: string) {
+  const now = new Date()
+  const result = await prisma.tenantSettings.updateMany({
+    where: {
+      tenantId,
+      OR: [{ paymentScanLockedUntil: null }, { paymentScanLockedUntil: { lt: now } }],
+    },
+    data: { paymentScanLockedUntil: new Date(now.getTime() + SCAN_LOCK_MS) },
+  })
+  return result.count > 0
+}
+
+async function releaseScanLock(tenantId: string) {
+  await prisma.tenantSettings.updateMany({
+    where: { tenantId },
+    data: { paymentScanLockedUntil: null },
+  }).catch(() => {})
+}
+
+async function loadKnownGmailIds(tenantId: string, ids: string[]) {
+  const known = new Set<string>()
+  for (let i = 0; i < ids.length; i += 400) {
+    const chunk = ids.slice(i, i + 400)
+    const rows = await prisma.paymentMatch.findMany({
+      where: { tenantId, gmailMessageId: { in: [...chunk, ...chunk.map((id) => `gmail:${id}`)] } },
+      select: { gmailMessageId: true },
+    })
+    for (const row of rows) {
+      if (row.gmailMessageId) known.add(row.gmailMessageId.replace(/^gmail:/, ""))
+    }
+  }
+  return known
 }
 
 function sanitizeGmailPhrase(value: string) {
@@ -546,6 +591,19 @@ function paymentProviderQuery() {
 
 export async function scanPaymentEmails(tenantId: string, options: ScanPaymentEmailsOptions = {}) {
   await ensurePaymentScanSettingsColumns()
+  // Un seul scan à la fois par institut : plusieurs clics ou un déclencheur
+  // externe qui se chevauche ne lancent plus des scans lourds en parallèle.
+  if (!(await acquireScanLock(tenantId))) {
+    return { ok: false as const, busy: true as const, error: "Un scan des paiements est déjà en cours. Réessayez dans quelques minutes." }
+  }
+  try {
+    return await runPaymentScan(tenantId, options)
+  } finally {
+    await releaseScanLock(tenantId)
+  }
+}
+
+async function runPaymentScan(tenantId: string, options: ScanPaymentEmailsOptions) {
   await ensurePaymentAliasSchema()
   await ensureDirectorPayerAliasSchema()
   await ensurePaymentMatchReferenceColumn()
@@ -592,6 +650,15 @@ export async function scanPaymentEmails(tenantId: string, options: ScanPaymentEm
     messages.push(...(list.data.messages ?? []))
     pageToken = list.data.nextPageToken || undefined
   } while (pageToken && messages.length < 2000)
+  // Gmail renvoie les plus récents d'abord. On traite du plus ancien au plus
+  // récent pour que, si le temps manque, la reprise reparte du bon endroit.
+  messages.reverse()
+  const knownIds = options.skipKnown
+    ? await loadKnownGmailIds(tenantId, messages.map((message) => message.id).filter((id): id is string => Boolean(id)))
+    : new Set<string>()
+  let partial = false
+  let processed = 0
+  let processedUntil: Date | null = null
 
   let created = 0
   let updated = 0
@@ -608,12 +675,22 @@ export async function scanPaymentEmails(tenantId: string, options: ScanPaymentEm
 
   for (const message of messages) {
     if (!message.id) continue
+    if (options.deadline && Date.now() > options.deadline) {
+      partial = true
+      break
+    }
+    processed += 1
+    if (knownIds.has(message.id)) {
+      skipped += 1
+      continue
+    }
     const full = await gmail.users.messages.get({
       userId: "me",
       id: message.id,
       format: "full",
     })
     const internalDate = full.data.internalDate ? new Date(Number(full.data.internalDate)) : null
+    if (internalDate) processedUntil = internalDate
     if (startedAt && internalDate && internalDate < startedAt) {
       skipped += 1
       continue
@@ -879,5 +956,20 @@ export async function scanPaymentEmails(tenantId: string, options: ScanPaymentEm
     created += 1
   }
 
-  return { ok: true, created, updated, skipped, ignored, ignoredReasons, ignoredSamples, skippedMatches, scanned: messages.length, query }
+  return {
+    ok: true,
+    created,
+    updated,
+    skipped,
+    ignored,
+    ignoredReasons,
+    ignoredSamples,
+    skippedMatches,
+    scanned: processed,
+    total: messages.length,
+    partial,
+    remaining: messages.length - processed,
+    processedUntil: processedUntil?.toISOString() ?? null,
+    query,
+  }
 }

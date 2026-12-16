@@ -69,12 +69,14 @@ export const POST = wrap(async (req: Request) => {
     },
   })
 
-  const baseUrl = process.env.NEXTAUTH_URL ?? "http://localhost:3002"
+  // Sans NEXTAUTH_URL, on reprend l'adresse du site appelé (jamais localhost en ligne).
+  const baseUrl = process.env.NEXTAUTH_URL || process.env.AUTH_URL || new URL(req.url).origin
   const resetUrl = `${baseUrl}/reset-password?token=${rawToken}`
 
   const sent = await sendEmail({
     to: user.contactEmail,
     subject: "Réinitialisation de votre mot de passe — Institut As-Sahaba",
+    requestedByRecipient: true,
     html: `
       <div style="font-family: Arial, sans-serif; max-width: 480px; margin: 0 auto; color: #1f2937;">
         <p style="text-align:center; color:#047857; font-size:18px;">بِسْمِ اللهِ الرَّحْمٰنِ الرَّحِيمِ</p>

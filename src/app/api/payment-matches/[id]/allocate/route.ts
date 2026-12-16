@@ -5,6 +5,8 @@ import { sendPaymentThanks } from "@/lib/payment-thanks"
 import { learnPaymentAliasFromConfirmation } from "@/lib/student-payment-aliases"
 import { DIRECTOR_REMAINDER_SUFFIX } from "@/lib/director-payer-alias"
 import { paymentProviderReference } from "@/lib/payment-reference"
+import { recordSessionPayment } from "@/lib/payment-settlement"
+import { shouldSendThanks } from "@/lib/payment-settlement-rules"
 import { ApiError, wrap } from "@/lib/api"
 
 type AllocationInput = {
@@ -113,21 +115,22 @@ export const POST = wrap(async (req: Request, { params }: { params: Promise<{ id
       const lessonSession = sessionsById.get(item.lessonSessionId)!
       const amount = Number(item.amount)
       const invoiceNumber = `FAC-${confirmedAt.getFullYear()}${String(confirmedAt.getMonth() + 1).padStart(2, "0")}-${crypto.randomUUID().slice(0, 5).toUpperCase()}`
-      const payment = await tx.payment.create({
-        data: {
-          tenantId: user.tenantId,
-          studentId: item.studentId,
+      // Referme la demande de paiement de cette session au lieu d'ajouter une
+      // seconde ligne : sinon l'élève reste « en attente » alors qu'il a payé.
+      const { payment, previousStatus } = await recordSessionPayment(tx, {
+        tenantId: user.tenantId,
+        studentId: item.studentId,
+        lessonSessionId: lessonSession.id,
+        fields: {
           amount,
           dueDate: new Date(paymentYear, paymentMonth - 1, 5),
           paidDate: paymentDate,
-          status: "CONFIRMED",
           method,
           reference: providerReference,
           month: paymentMonth,
           year: paymentYear,
           invoiceNumber,
           source: match.source,
-          lessonSessionId: lessonSession.id,
           sessionNumber: lessonSession.number,
           expectedAmount: lessonSession.student.monthlyFee,
           receivedAmount: amount,
@@ -159,7 +162,7 @@ export const POST = wrap(async (req: Request, { params }: { params: Promise<{ id
       }
 
       aliasStudentIds.add(item.studentId)
-      thanks.push({
+      if (shouldSendThanks(previousStatus)) thanks.push({
         studentEmail: lessonSession.student.email,
         studentName: `${lessonSession.student.firstName} ${lessonSession.student.lastName}`,
         teacherName: lessonSession.teacher.name,

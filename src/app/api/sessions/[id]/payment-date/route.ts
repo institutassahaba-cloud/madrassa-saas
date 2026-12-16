@@ -2,6 +2,8 @@ import { NextResponse } from "next/server"
 import { auth } from "@/lib/auth"
 import { prisma } from "@/lib/prisma"
 import { wrap } from "@/lib/api"
+import { sendPaymentThanks } from "@/lib/payment-thanks"
+import { shouldSendThanks } from "@/lib/payment-settlement-rules"
 
 function parsePaidDate(value: unknown) {
   if (typeof value !== "string" || !value.trim()) return null
@@ -32,7 +34,8 @@ export const PATCH = wrap(async (req: Request, { params }: { params: Promise<{ i
   const lessonSession = await prisma.lessonSession.findFirst({
     where: { id, tenantId: user.tenantId },
     include: {
-      student: { select: { id: true, monthlyFee: true, payerName: true, paymentType: true } },
+      teacher: { select: { name: true } },
+      student: { select: { id: true, firstName: true, lastName: true, email: true, monthlyFee: true, payerName: true, paymentType: true } },
     },
   })
   if (!lessonSession) return NextResponse.json({ error: "Session introuvable." }, { status: 404 })
@@ -94,6 +97,20 @@ export const PATCH = wrap(async (req: Request, { params }: { params: Promise<{ i
           ...baseData,
         },
       })
+
+  // Une date de paiement saisie ici vaut encaissement : l'élève est remercié
+  // comme par les autres voies de validation, et une seule fois.
+  if (shouldSendThanks(existingPayment?.status)) {
+    sendPaymentThanks({
+      studentEmail: lessonSession.student.email,
+      studentName: `${lessonSession.student.firstName} ${lessonSession.student.lastName}`,
+      teacherName: lessonSession.teacher.name,
+      subject: lessonSession.subject,
+      amount: payment.amount,
+      paidDate: payment.paidDate,
+      method: payment.method,
+    }).catch((err) => console.error("[mail] Erreur envoi remerciement paiement:", err))
+  }
 
   return NextResponse.json({
     ok: true,

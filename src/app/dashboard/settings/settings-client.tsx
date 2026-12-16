@@ -88,6 +88,7 @@ function SettingsClientInner({
   const [userDialog, setUserDialog] = useState(false)
   const [userForm, setUserForm] = useState(USER_EMPTY)
   const [loading, setLoading] = useState<string | null>(null)
+  const [resetResult, setResetResult] = useState<{ id: string; name: string; login?: string; tempPassword?: string; error?: string } | null>(null)
   const [message, setMessage] = useState<{ type: "ok" | "err"; text: string } | null>(null)
   const [requests, setRequests] = useState(pseudoRequests)
   const [userRows, setUserRows] = useState(users)
@@ -246,6 +247,22 @@ function SettingsClientInner({
     })
     if (!response.ok) return
     setUserRows((items) => items.map((item) => item.id === id ? { ...item, isActive: !isActive } : item))
+  }
+
+  async function resetUserPassword(id: string, name: string) {
+    if (!window.confirm(`Générer un nouveau mot de passe provisoire pour ${name} ? L'ancien ne fonctionnera plus.`)) return
+    setLoading(`reset:${id}`)
+    try {
+      const res = await fetch(`/api/users/${id}/reset-password`, { method: "POST" })
+      const data = await res.json().catch(() => ({}))
+      if (!res.ok) {
+        setResetResult({ id, name, error: data.error ?? "Réinitialisation impossible." })
+        return
+      }
+      setResetResult({ id, name, login: data.login, tempPassword: data.tempPassword })
+    } finally {
+      setLoading(null)
+    }
   }
 
   async function handlePseudoRequest(id: string, action: "APPROVE" | "REJECT") {
@@ -408,6 +425,22 @@ function SettingsClientInner({
             <Button className="w-full sm:w-auto" onClick={() => { setUserForm(USER_EMPTY); setUserDialog(true) }}><Plus className="h-4 w-4" />Ajouter un utilisateur</Button>
           </div>
 
+          {resetResult && (
+            <div className={`rounded-lg border p-4 text-sm ${resetResult.error ? "border-red-200 bg-red-50 text-red-700" : "border-emerald-200 bg-emerald-50 text-emerald-900"}`}>
+              {resetResult.error ? (
+                <p>{resetResult.name} : {resetResult.error}</p>
+              ) : (
+                <div className="space-y-1">
+                  <p className="font-medium">Mot de passe provisoire de {resetResult.name}</p>
+                  <p>Identifiant : <span className="font-mono">{resetResult.login}</span></p>
+                  <p>Mot de passe : <span className="select-all font-mono">{resetResult.tempPassword}</span></p>
+                  <p className="text-xs">Transmettez-le à la personne : il ne sera plus affiché après fermeture. Elle devra le changer à sa prochaine connexion.</p>
+                </div>
+              )}
+              <Button variant="outline" size="sm" className="mt-3 bg-white" onClick={() => setResetResult(null)}>Fermer</Button>
+            </div>
+          )}
+
           <Card>
             <CardHeader><CardTitle className="text-base">Utilisateurs</CardTitle></CardHeader>
             <CardContent className="p-0">
@@ -434,7 +467,16 @@ function SettingsClientInner({
                       <TableCell className="text-sm">{u.phone ?? "—"}</TableCell>
                       <TableCell className="text-sm">{formatDate(u.createdAt)}</TableCell>
                       <TableCell><Badge variant={u.isActive ? "success" : "secondary"}>{u.isActive ? "Actif" : "Désactivé"}</Badge></TableCell>
-                      <TableCell>{u.id !== currentUserId && <Button variant="ghost" size="sm" onClick={() => toggleUser(u.id, u.isActive)}>{u.isActive ? "Désactiver" : "Activer"}</Button>}</TableCell>
+                      <TableCell>
+                        {u.id !== currentUserId && (
+                          <div className="flex flex-col items-start gap-1">
+                            <Button variant="ghost" size="sm" onClick={() => toggleUser(u.id, u.isActive)}>{u.isActive ? "Désactiver" : "Activer"}</Button>
+                            <Button variant="ghost" size="sm" disabled={loading === `reset:${u.id}`} onClick={() => resetUserPassword(u.id, u.name)}>
+                              {loading === `reset:${u.id}` ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : null}Nouveau mot de passe
+                            </Button>
+                          </div>
+                        )}
+                      </TableCell>
                     </TableRow>
                   ))}
                 </TableBody>
